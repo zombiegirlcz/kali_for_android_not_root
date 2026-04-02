@@ -34,7 +34,7 @@ pkg install -y git proot proot-distro tar xz-utils
 ### 3. Stáhni tento repozitář
 
 ```bash
-git clone https://github.com/TVOJE_USERNAME/kali_for_android_not_root.git
+git clone https://github.com/zombiegirlcz/kali_for_android_not_root.git
 cd kali_for_android_not_root
 ```
 
