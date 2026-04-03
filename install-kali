@@ -122,7 +122,7 @@ SRCEOF
 #!/bin/bash
 case "\$1" in
     start)
-        [ ! -f ~/.vnc/passwd ] && vncpasswd
+        [ ! -f ~/.vnc/passwd ] && [ ! -f ~/.config/tigervnc/passwd ] && vncpasswd
         USR=\$(whoami); SCREEN=":1"
         [ "\$USR" = "root" ] && SCREEN=":2"
         export USER="\$USR"
@@ -135,6 +135,15 @@ case "\$1" in
 esac
 KEXEOF
     chmod 755 ./usr/bin/kex
+
+    # Fix broken postinst scripts that use init/systemd (fail in proot)
+    for pkg in x11-common initramfs-tools kali-menu; do
+        local postinst="./var/lib/dpkg/info/\${pkg}.postinst"
+        if [ -f "\$postinst" ]; then
+            printf '#!/bin/sh\\nexit 0\\n' > "\$postinst"
+            chmod +x "\$postinst"
+        fi
+    done
 
     # Set default passwords (kali:kali, root:toor)
     run_proot_cmd bash -c 'echo "kali:kali" | chpasswd; echo "root:toor" | chpasswd' 2>/dev/null || true
@@ -222,6 +231,44 @@ install_download() {
     proot-distro install "${KALI_ALIAS}"
 
     ok "Kali installed via proot-distro"
+}
+
+fix_proot_perl() {
+    ## proot --link2symlink converts hardlinks to symlink chains (.l2s.*)
+    ## with absolute host paths that break ELF execution (e.g. perl).
+    ## Fix: replace broken symlinks with copies of the actual binary.
+    local rf="${ROOTFS_DIR}/${KALI_ALIAS}"
+    local bindir="${rf}/usr/bin"
+    msg "Fixing broken link2symlink binaries..."
+    local fixed=0
+    for symlink in "${bindir}/perl" "${bindir}/perl5".*; do
+        [ -L "$symlink" ] || continue
+        local target=$(readlink "$symlink")
+        echo "$target" | grep -q "\.l2s\." || continue
+        local real_file=$(find "${bindir}" -name ".l2s.$(basename "$symlink")*" ! -type l -print -quit 2>/dev/null)
+        if [ -n "$real_file" ] && [ -f "$real_file" ]; then
+            cp -f "$real_file" "${symlink}.fixed"
+            rm -f "$symlink"
+            mv "${symlink}.fixed" "$symlink"
+            chmod 755 "$symlink"
+            fixed=$((fixed + 1))
+        fi
+    done
+    ok "Fixed ${fixed} broken symlinks"
+}
+
+install_kex_vnc() {
+    ## Install TigerVNC inside the distro so kex/vncserver works
+    msg "Installing TigerVNC for KeX..."
+    fix_proot_perl
+    proot-distro login kali --user root -- dpkg --configure -a 2>/dev/null || true
+    proot-distro login kali --user root -- apt update -y 2>/dev/null || true
+    proot-distro login kali --user root -- apt install -y tigervnc-standalone-server 2>/dev/null || true
+    if proot-distro login kali --user root -- which vncserver &>/dev/null; then
+        ok "TigerVNC installed — KeX is ready"
+    else
+        warn "TigerVNC install failed — run 'nethunter -r apt install tigervnc-standalone-server' manually"
+    fi
 }
 
 create_shortcuts() {
@@ -392,6 +439,7 @@ case "$MODE" in
         create_plugin "$VARIANT"
         install_local
         create_shortcuts
+        install_kex_vnc
         create_tool_wrappers
         ;;
     download)
@@ -399,6 +447,7 @@ case "$MODE" in
         create_plugin "$VARIANT"
         install_download "$VARIANT"
         create_shortcuts
+        install_kex_vnc
         create_tool_wrappers
         ;;
 esac

@@ -245,7 +245,7 @@ function create_kex_launcher() {
     cat > "$KEX_LAUNCHER" <<- 'EOF'
 #!/bin/bash
 function start-kex() {
-    if [ ! -f ~/.vnc/passwd ]; then
+    if [ ! -f ~/.vnc/passwd ] && [ ! -f ~/.config/tigervnc/passwd ]; then
         passwd-kex
     fi
     USR=$(whoami)
@@ -277,6 +277,60 @@ case "$1" in
 esac
 EOF
     chmod 700 "$KEX_LAUNCHER"
+}
+
+function fix_proot_symlinks() {
+    ## proot --link2symlink converts hardlinks to symlink chains (.l2s.*)
+    ## with absolute host paths that break ELF execution inside proot.
+    ## Fix: replace broken symlinks with copies of the actual binary.
+    printf "${blue}[*] Fixing broken link2symlink binaries...${reset}\n"
+    local bindir="${CHROOT}/usr/bin"
+    local fixed=0
+    for symlink in "${bindir}/perl" "${bindir}/perl5".*; do
+        [ -L "$symlink" ] || continue
+        local target=$(readlink "$symlink")
+        # Only fix l2s symlinks (absolute host paths)
+        echo "$target" | grep -q "\.l2s\." || continue
+        # Find the actual binary file in the l2s chain
+        local real_file=$(find "${bindir}" -name ".l2s.$(basename "$symlink")*" ! -type l -print -quit 2>/dev/null)
+        if [ -n "$real_file" ] && [ -f "$real_file" ]; then
+            cp -f "$real_file" "${symlink}.fixed"
+            rm -f "$symlink"
+            mv "${symlink}.fixed" "$symlink"
+            chmod 755 "$symlink"
+            fixed=$((fixed + 1))
+        fi
+    done
+    printf "${green}[+] Fixed ${fixed} broken symlinks${reset}\n"
+}
+
+function fix_proot_postinst() {
+    ## Some postinst scripts call init/systemd commands that fail in proot.
+    ## Replace them with no-ops so dpkg --configure -a can proceed.
+    printf "${blue}[*] Patching broken postinst scripts for proot...${reset}\n"
+    for pkg in x11-common initramfs-tools kali-menu; do
+        local postinst="${CHROOT}/var/lib/dpkg/info/${pkg}.postinst"
+        if [ -f "$postinst" ]; then
+            printf '#!/bin/sh\nexit 0\n' > "$postinst"
+            chmod +x "$postinst"
+        fi
+    done
+}
+
+function install_kex_vnc() {
+    ## Install TigerVNC inside the chroot so kex/vncserver works
+    printf "${blue}[*] Installing TigerVNC for KeX...${reset}\n"
+    fix_proot_symlinks
+    fix_proot_postinst
+    "${PREFIX}/bin/nethunter" -r dpkg --configure -a 2>/dev/null || true
+    "${PREFIX}/bin/nethunter" -r apt update -y 2>/dev/null || true
+    "${PREFIX}/bin/nethunter" -r apt install -y tigervnc-standalone-server 2>/dev/null || true
+    # Verify installation
+    if "${PREFIX}/bin/nethunter" -r which vncserver &>/dev/null; then
+        printf "${green}[+] TigerVNC installed — KeX is ready${reset}\n"
+    else
+        printf "${yellow}[!] TigerVNC install failed — run 'nethunter -r apt install tigervnc-standalone-server' manually${reset}\n"
+    fi
 }
 
 function fix_network() {
@@ -355,6 +409,7 @@ fix_sudo
 fix_network
 create_kex_launcher
 fix_uid
+install_kex_vnc
 
 print_banner
 printf "${green}[=] Kali NetHunter for Termux installed successfully${reset}\n\n"
