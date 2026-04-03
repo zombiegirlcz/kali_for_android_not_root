@@ -97,10 +97,11 @@ distro_setup() {
         sed -i '/if/,/fi/d' ./root/.bash_profile
     fi
 
-    # Fix sudo
+    # Fix sudo — NOPASSWD for kali user
     chmod +s ./usr/bin/sudo 2>/dev/null || true
     chmod +s ./usr/bin/su 2>/dev/null || true
-    echo "kali    ALL=(ALL:ALL) ALL" > ./etc/sudoers.d/kali 2>/dev/null || true
+    echo "kali    ALL=(ALL:ALL) NOPASSWD: ALL" > ./etc/sudoers.d/kali 2>/dev/null || true
+    chmod 440 ./etc/sudoers.d/kali 2>/dev/null || true
     echo "Set disable_coredump false" > ./etc/sudo.conf 2>/dev/null || true
 
     # Set DNS (Google DNS — reliable in proot)
@@ -134,6 +135,9 @@ case "\$1" in
 esac
 KEXEOF
     chmod 755 ./usr/bin/kex
+
+    # Set default passwords (kali:kali, root:toor)
+    run_proot_cmd bash -c 'echo "kali:kali" | chpasswd; echo "root:toor" | chpasswd' 2>/dev/null || true
 }
 PLUGIN
 
@@ -179,11 +183,17 @@ deb https://kali.download/kali kali-rolling main contrib non-free non-free-firmw
 SRCEOF
     touch "$rf/root/.hushlogin"
     mkdir -p "$rf/home/kali" && touch "$rf/home/kali/.hushlogin"
-    # Fix sudo
+    # Fix sudo — NOPASSWD for kali user
     chmod +s "$rf/usr/bin/sudo" 2>/dev/null || true
     chmod +s "$rf/usr/bin/su" 2>/dev/null || true
-    echo "kali    ALL=(ALL:ALL) ALL" > "$rf/etc/sudoers.d/kali" 2>/dev/null || true
+    echo "kali    ALL=(ALL:ALL) NOPASSWD: ALL" > "$rf/etc/sudoers.d/kali" 2>/dev/null || true
+    chmod 440 "$rf/etc/sudoers.d/kali" 2>/dev/null || true
     ok "Applied fixes (DNS, apt sources, sudo)"
+
+    # Set default passwords (kali:kali, root:toor)
+    msg "Setting default passwords (kali:kali, root:toor)..."
+    proot-distro login kali --user root -- bash -c 'echo "kali:kali" | chpasswd; echo "root:toor" | chpasswd' 2>/dev/null || true
+    ok "Passwords set"
 
     # Create symlink back for compatibility
     ln -sf "${ROOTFS_DIR}/${KALI_ALIAS}" "$src"
